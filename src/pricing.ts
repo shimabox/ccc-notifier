@@ -53,6 +53,7 @@ export function builtinPriceTable(): PriceTable {
     'claude-3-haiku': price(0.25, 1.25, 0.3125, 0.5, 0.025, 'builtin'),
 
     // Codex の usage はキャッシュ書き込み数を区別しないため、write 系は 0 とする。
+    'gpt-6.3-astra': price(8, 40, 0, 0, 0.4, 'builtin'),
     'gpt-6.2-astra': price(8, 40, 0, 0, 0.4, 'builtin'),
     'gpt-6.2-sol': price(2, 10, 0, 0, 0.1, 'builtin'),
     'gpt-6-astra': price(10, 50, 0, 0, 1, 'builtin'),
@@ -60,13 +61,14 @@ export function builtinPriceTable(): PriceTable {
     'gpt-6-sol': price(2, 10, 0, 0, 0.2, 'builtin'),
     'gpt-6.1-terra': price(1, 5, 0, 0, 0.05, 'builtin'),
     'gpt-6-luna': price(0.1, 0.5, 0, 0, 0.01, 'builtin'),
-    'gpt-5.6-sol': price(4, 20, 0, 0, 0.4, 'builtin'),
+    'gpt-5.6-sol': price(5, 30, 0, 0, 0.5, 'builtin'),
     'gpt-5.6-terra': price(2, 12, 0, 0, 0.2, 'builtin'),
     'gpt-5.6-luna': price(0.2, 1.2, 0, 0, 0.02, 'builtin'),
     'gpt-5.5': price(5, 30, 0, 0, 0.5, 'builtin'),
     'gpt-5.4': price(2.5, 15, 0, 0, 0.25, 'builtin'),
     'gpt-5.1': price(1.25, 10, 0, 0, 0.125, 'builtin'),
     'gpt-5': price(1.25, 10, 0, 0, 0.125, 'builtin'),
+    'gpt-5.3-codex': price(1.75, 14, 0, 0, 0.175, 'builtin'),
     'gpt-5-codex': price(1.25, 10, 0, 0, 0.125, 'builtin'),
     'gpt-5.1-codex': price(1.25, 10, 0, 0, 0.125, 'builtin'),
     'o3': price(2, 8, 0, 0, 0.5, 'builtin'),
