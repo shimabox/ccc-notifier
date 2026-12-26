@@ -28,6 +28,7 @@ export function builtinPriceTable(): PriceTable {
     'claude-fable-5': price(10, 50, 12.5, 20, 1.0, 'builtin'),
     'claude-mythos-5': price(10, 50, 12.5, 20, 1.0, 'builtin'),
 
+    'claude-opus-5-6': price(4, 20, 5, 8, 0.2, 'builtin'),
     'claude-opus-5-5': price(4, 20, 5, 8, 0.2, 'builtin'),
     'claude-opus-5': price(5, 25, 6.25, 10, 0.5, 'builtin'),
     'claude-opus-4-8': price(5, 25, 6.25, 10, 0.5, 'builtin'),
@@ -39,6 +40,7 @@ export function builtinPriceTable(): PriceTable {
     'claude-opus-4': price(15, 75, 18.75, 30, 1.5, 'builtin'), // 旧 claude-opus-4-20250514 の受け皿
     'claude-3-opus': price(15, 75, 18.75, 30, 1.5, 'builtin'),
 
+    'claude-sonnet-5-6': price(2, 10, 2.5, 4, 0.1, 'builtin'),
     'claude-sonnet-5-5': price(2, 10, 2.5, 4, 0.1, 'builtin'),
     'claude-sonnet-5': price(2, 10, 2.5, 4, 0.2, 'builtin'),
     'claude-sonnet-4-6': price(3, 15, 3.75, 6, 0.3, 'builtin'),
