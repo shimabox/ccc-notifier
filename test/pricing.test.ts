@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { builtinPriceTable, resolvePrice, computeCost, loadPriceTable } from '../src/pricing';
+import { addToModel, builtinPriceTable, resolvePrice, computeCost, loadPriceTable } from '../src/pricing';
 import type { UsageByModel, PriceTable } from '../src/types';
 
 function fakeResponse(body: unknown, ok = true, status = 200): { ok: boolean; status: number; json: () => Promise<unknown> } {
@@ -37,7 +37,13 @@ const addedModelRates = [
 
 describe('builtin model coverage', () => {
   it.each(addedModelRates)('$model resolves by its exact ID at standard rates', ({ model, expectedUSD, ...rates }) => {
-    expect(resolvePrice(model, builtinPriceTable())).toEqual({ ...rates, source: 'builtin' });
+    const tier = model === 'claude-haiku-5-5' ? {
+      longPrompt: {
+        above: 100000,
+        rates: { input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 },
+      },
+    } : {};
+    expect(resolvePrice(model, builtinPriceTable())).toEqual({ ...rates, ...tier, source: 'builtin' });
   });
 
   it.each(['fable', 'mythos'])('%s 5.1 uses its own cache read rate and rejects unregistered variants', (family) => {
@@ -324,6 +330,42 @@ describe('loadPriceTable', () => {
       builtinPriceTable()['claude-sonnet-4-6'],
     );
     expect(table['anthropic/claude-sonnet-4-6-20260101']).toBeUndefined();
+  });
+
+  it.each([true, false])('requires both LiteLLM rate sets (complete: %s)', async (complete) => {
+    const model = 'claude-haiku-5-5';
+    fetchMock.mockResolvedValue(fakeResponse({
+      [model]: {
+        litellm_provider: 'anthropic',
+        input_cost_per_token: 1e-6, output_cost_per_token: 2e-6,
+        cache_creation_input_token_cost: 3e-6, cache_creation_input_token_cost_above_1hr: 4e-6,
+        cache_read_input_token_cost: 5e-6,
+        input_cost_per_token_above_100k_tokens: 6e-6, output_cost_per_token_above_100k_tokens: 7e-6,
+        cache_creation_input_token_cost_above_100k_tokens: 8e-6,
+        cache_creation_input_token_cost_above_1hr_above_100k_tokens: complete ? 9e-6 : undefined,
+        cache_read_input_token_cost_above_100k_tokens: 10e-6,
+        output_cost_per_token_above_100k_tokens_batches: 1e-6,
+      },
+    }));
+    const table = await loadPriceTable(cacheDir);
+    const expected = complete ? {
+      input: 1, output: 2, cacheWrite5m: 3, cacheWrite1h: 4, cacheRead: 5, source: 'litellm',
+      longPrompt: { above: 100000, rates: { input: 6, output: 7, cacheWrite5m: 8, cacheWrite1h: 9, cacheRead: 10 } },
+    } : builtinPriceTable()[model];
+    expect(table[model]).toEqual(expected);
+    expect((await loadPriceTable(cacheDir, { offline: true }))[model]).toEqual(expected);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps both builtin Haiku tiers when a fresh cache alias only has a flat price', async () => {
+    const alias = 'anthropic/claude-haiku-5-5-20261001';
+    const flat = { input: 7, output: 8, cacheWrite5m: 9, cacheWrite1h: 10, cacheRead: 11, source: 'litellm' };
+    await fs.writeFile(path.join(cacheDir, 'pricing.json'), JSON.stringify({
+      fetchedAt: new Date().toISOString(), table: { [alias]: flat },
+    }));
+    const table = await loadPriceTable(cacheDir, { offline: true });
+    expect(resolvePrice(alias, table)).toEqual(builtinPriceTable()['claude-haiku-5-5']);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('(d1a) fresh cache alias overrides the matching builtin canonical model', async () => {
@@ -619,5 +661,28 @@ describe('loadPriceTable: litellm OpenAI (Codex CLI) entries', () => {
     expect(o3.cacheWrite1h).toBe(0);
 
     expect(resolvePrice('o3-mini', table)).toBeNull();
+  });
+});
+
+describe('Haiku 5.5 prompt length', () => {
+  it('does not reclassify two short prompts when merging subagent totals', () => {
+    const model = 'claude-haiku-5-5';
+    const part: UsageByModel = {};
+    const combined: UsageByModel = {};
+    const short = { input: 60000, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 };
+    addToModel(part, model, short);
+    addToModel(part, model, short);
+    addToModel(combined, model, part[model]);
+    expect(computeCost(combined, {}, builtinPriceTable()).usd).toBeCloseTo(0.012, 12);
+  });
+
+  it.each([99999, 100000, 100001])('uses all inputs but not output at %i tokens', (length) => {
+    const model = 'anthropic/claude-haiku-5-5-20261001[1m]';
+    const input = length - 90000;
+    const usage = { input, output: 400, cacheWrite5m: 20000, cacheWrite1h: 30000, cacheRead: 40000 };
+    const expected = length > 100000
+      ? input * 0.5 + 400 * 2.5 + 20000 * 0.625 + 30000 + 40000 * 0.05
+      : input * 0.1 + 400 * 0.5 + 20000 * 0.125 + 30000 * 0.2 + 40000 * 0.01;
+    expect(computeCost({}, { [model]: usage }, builtinPriceTable()).usd).toBeCloseTo(expected / 1e6, 12);
   });
 });

@@ -240,6 +240,44 @@ describe("runSweep", () => {
     );
   });
 
+  it("prices Haiku per request in the hook, subagents and repeated sweeps", async () => {
+    placeFixtures({ withSA: true });
+    const [prompt, sample] = readFileSync(mainPath, "utf8").split("\n");
+    const model = "claude-haiku-5-5";
+    function request(id: string, input: number, isSidechain = false) {
+      const row = JSON.parse(sample);
+      row.uuid = id;
+      row.isSidechain = isSidechain;
+      row.requestId = "req_" + id;
+      row.message.id = "msg_" + id;
+      row.message.model = model;
+      row.message.usage = { input_tokens: input, output_tokens: 100 };
+      return JSON.stringify(row);
+    }
+    const long = request("c", 100001);
+    writeFileSync(mainPath, [prompt, request("a", 60000), request("b", 60000), long, long, ""].join("\n"));
+    writeFileSync(saPath, [request("d", 100000, true), request("e", 100001, true), ""].join("\n"));
+    const aged = new Date(Date.now() - 600000);
+    for (const file of [mainPath, saPath]) utimesSync(file, aged, aged);
+
+    function verify() {
+      const rows = readHistory();
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      expect(row.apiCalls).toBe(3);
+      expect(row.tokens).toEqual({ input: 220001, output: 300, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 });
+      expect(row.costByModel![model]).toBeCloseTo(0.00605 * 2 + 0.0502505, 12);
+      expect(row.subagents!.costByModel[model]).toBeCloseTo(0.01005 + 0.0502505, 12);
+    }
+
+    await runTrack(stdinForMain());
+    verify();
+    for (let i = 0; i < 2; i++) {
+      expect((await sweep([])).code).toBe(0);
+      verify();
+    }
+  });
+
   it("1b. does not charge a parent API call copied into an agent file", async () => {
     placeFixtures({ withSA: false });
     mkdirSync(join(projectsRoot, "projA", "t1", "subagents"), { recursive: true });

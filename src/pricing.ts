@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { PriceTable, ModelPrice, UsageByModel, CostBreakdown } from './types';
+import type { PriceTable, ModelPrice, UsageByModel, CostBreakdown, TokenBuckets, TokenRates } from './types';
 
 const LITELLM_URL =
   'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
@@ -49,7 +49,13 @@ export function builtinPriceTable(): PriceTable {
     'claude-3-7-sonnet': price(3, 15, 3.75, 6, 0.3, 'builtin'),
     'claude-3-5-sonnet': price(3, 15, 3.75, 6, 0.3, 'builtin'),
 
-    'claude-haiku-5-5': price(0.1, 0.5, 0.125, 0.2, 0.01, 'builtin'), // プロンプト10万トークン以下の単価
+    'claude-haiku-5-5': {
+      ...price(0.1, 0.5, 0.125, 0.2, 0.01, 'builtin'),
+      longPrompt: {
+        above: 100_000,
+        rates: { input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 },
+      },
+    },
     'claude-haiku-4-5': price(1, 5, 1.25, 2, 0.1, 'builtin'),
     'claude-3-5-haiku': price(0.8, 4, 1.0, 1.6, 0.08, 'builtin'),
     'claude-3-haiku': price(0.25, 1.25, 0.3125, 0.5, 0.025, 'builtin'),
@@ -105,6 +111,45 @@ export function resolvePrice(modelId: string, table: PriceTable): ModelPrice | n
   return null;
 }
 
+// 履歴を読む段階ではまだ価格キャッシュを使わない。しきい値は内蔵表と共有する。
+const tieredModels = new Map<string, number>();
+for (const [id, p] of Object.entries(builtinPriceTable())) {
+  if (p.longPrompt) tieredModels.set(normalizeModelId(id), p.longPrompt.above);
+}
+
+function promptLength(t: TokenBuckets): number {
+  return t.input + t.cacheWrite5m + t.cacheWrite1h + t.cacheRead;
+}
+
+function emptyBuckets(): TokenBuckets {
+  return { input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 };
+}
+
+function add(target: TokenBuckets, part: TokenBuckets): void {
+  target.input += part.input;
+  target.output += part.output;
+  target.cacheWrite5m += part.cacheWrite5m;
+  target.cacheWrite1h += part.cacheWrite1h;
+  target.cacheRead += part.cacheRead;
+}
+
+/** 1リクエストを加算する。サブエージェント等の集計済みの内訳は再判定せず引き継ぐ。 */
+export function addToModel(target: UsageByModel, model: string, part: UsageByModel[string]): void {
+  const total = (target[model] ??= emptyBuckets());
+  add(total, part);
+  const above = tieredModels.get(normalizeModelId(model));
+  if (above === undefined) return;
+  // 短文だけの合計がしきい値を超えても長文扱いしないよう、内訳がゼロでも残す。
+  const long = (total.longPrompt ??= emptyBuckets());
+  if (part.longPrompt) add(long, part.longPrompt);
+  else if (promptLength(part) > above) add(long, part);
+}
+
+function costAt(t: TokenBuckets, p: TokenRates): number {
+  return (t.input * p.input + t.output * p.output + t.cacheWrite5m * p.cacheWrite5m +
+    t.cacheWrite1h * p.cacheWrite1h + t.cacheRead * p.cacheRead) / 1_000_000;
+}
+
 /** main / sidechain の UsageByModel からコストを算出する(表示用の丸めはしない)。 */
 export function computeCost(
   main: UsageByModel,
@@ -122,13 +167,12 @@ export function computeCost(
       if (p === null) {
         if (!unknownModels.includes(model)) unknownModels.push(model);
       } else {
-        cost =
-          (tokens.input * p.input +
-            tokens.output * p.output +
-            tokens.cacheWrite5m * p.cacheWrite5m +
-            tokens.cacheWrite1h * p.cacheWrite1h +
-            tokens.cacheRead * p.cacheRead) /
-          1_000_000;
+        cost = costAt(tokens, p);
+        if (p.longPrompt) {
+          const { above, rates } = p.longPrompt;
+          const long = tokens.longPrompt ?? (promptLength(tokens) > above ? tokens : undefined);
+          if (long) cost += costAt(long, rates) - costAt(long, p);
+        }
       }
       byModel[model] = (Object.hasOwn(byModel, model) ? byModel[model] : 0) + cost;
       usd += cost;
@@ -208,7 +252,12 @@ function mergePriceTables(builtin: PriceTable, cached: PriceTable, fresh: boolea
 
     const builtinKey = builtinKeyById.get(normalized);
     if (builtinKey !== undefined) {
-      if (fresh) merged[builtinKey] = modelPrice;
+      // 旧キャッシュには通常単価しかない。集計時と同じ境界で両区分が揃う場合だけ採用する。
+      const tier = builtin[builtinKey].longPrompt;
+      if (fresh && (!tier || (modelPrice?.longPrompt?.above === tier.above &&
+          completeRates(modelPrice) && completeRates(modelPrice.longPrompt.rates)))) {
+        merged[builtinKey] = modelPrice;
+      }
       continue;
     }
 
@@ -228,6 +277,23 @@ function mergePriceTables(builtin: PriceTable, cached: PriceTable, fresh: boolea
 
 function toFiniteNumber(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function completeRates(rates?: TokenRates): boolean {
+  return !!rates && [rates.input, rates.output, rates.cacheWrite5m, rates.cacheWrite1h, rates.cacheRead]
+    .every((value) => Number.isFinite(value) && value > 0);
+}
+
+// Haiku の段階料金は補間しない。バッチ用の *_batches は通常リクエストに使わない。
+function readRates(entry: Record<string, unknown>, suffix: string): TokenRates {
+  const rate = (key: string) => (toFiniteNumber(entry[key + suffix]) ?? 0) * 1_000_000;
+  return {
+    input: rate('input_cost_per_token'),
+    output: rate('output_cost_per_token'),
+    cacheWrite5m: rate('cache_creation_input_token_cost'),
+    cacheWrite1h: rate('cache_creation_input_token_cost_above_1hr'),
+    cacheRead: rate('cache_read_input_token_cost'),
+  };
 }
 
 // LiteLLM 取り込みで採用する OpenAI 系モデルキー(gpt-* / o3 / o3-* / codex-*)
@@ -276,6 +342,16 @@ function convertLiteLLMPayload(payload: unknown): PriceTable {
     let key = rawKey.toLowerCase();
     if (key.startsWith('anthropic/')) key = key.slice('anthropic/'.length);
     if (!key.startsWith('claude')) continue;
+    const above = tieredModels.get(normalizeModelId(key));
+    if (above === 100_000) {
+      const base = readRates(entry, '');
+      const rates = readRates(entry, '_above_100k_tokens');
+      if (completeRates(base) && completeRates(rates)) {
+        table[key] = { ...base, longPrompt: { above, rates }, source: 'litellm' };
+      }
+      continue;
+    }
+
 
     const inputRaw = toFiniteNumber(entry.input_cost_per_token);
     const outputRaw = toFiniteNumber(entry.output_cost_per_token);

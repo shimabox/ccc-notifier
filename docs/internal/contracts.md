@@ -11,6 +11,9 @@
 - `computeCost(main: UsageByModel, sidechain: UsageByModel, table: PriceTable): CostBreakdown`
 - `resolvePrice`はprovider prefix / 日付suffix / `[1m]` を正規化した後の完全一致だけを採用し、新版モデルを似た名前の古い単価へprefix一致させない。
 - fresh cacheはprovider prefix・日付suffix等を除いた正規化ID単位で既知builtinを上書きする。stale cacheは未知モデルの補完にだけ使い、既知builtinを上書きしない。
+- 段階料金のモデルはしきい値が一致し、有効期限内で両区分の全単価が揃う場合に限って上書きする。`ModelPrice.longPrompt.above` は通常単価の上限で、これを超えると `rates` を使う。
+- Claude の集計では重複を除いた各リクエストの入力とキャッシュ読み書きの合計で区分を決める。`UsageByModel` の各値は全量を保持し、段階料金のモデルでは長文分の内数を `longPrompt` に持つ（短文だけでもゼロを保持）。集計同士のマージでは内数も足し、合計から区分を決め直さない。内数のない単独のバケットは1リクエストとして扱う。
+- `costByModel` は両区分の金額の和。履歴の `tokens` に内数は保存しない。`sweep` でも元のリクエスト単位で判定する。
 - Stop hookは`offline:true`を維持し、単価表のネットワーク取得を行わない。通常`init`、`doctor`、`sweep`をbest-effortのcache更新点とし、既存configに対する素の`init --yes --codex`の限定移行ではcacheを変更しない。
 
 ## src/fx.ts (T3)
