@@ -12,7 +12,8 @@ export interface TokenBuckets {
   cacheRead: number;    // usage.cache_read_input_tokens
 }
 
-export type UsageByModel = Record<string, TokenBuckets>; // key: message.model (例 "claude-fable-5")
+// 合計の内数。段階料金のモデルだけ、長文リクエスト分を集計中に保持する。
+export type UsageByModel = Record<string, TokenBuckets & { longPrompt?: TokenBuckets }>; // key: message.model (例 "claude-fable-5")
 
 // history レコードの利用元識別子。既定は cli(旧レコード後方互換の解釈も含む)。
 // desktop = Claude/Codex デスクトップアプリ、vscode = Codex VS Code 拡張、
@@ -57,9 +58,13 @@ export interface TurnAggregate {
   codexEventKeys?: string[];
 }
 
-export interface ModelPrice {  // 単位: USD / 100万トークン
+export interface TokenRates {  // 単位: USD / 100万トークン
   input: number; output: number;
   cacheWrite5m: number; cacheWrite1h: number; cacheRead: number;
+}
+
+export interface ModelPrice extends TokenRates {
+  longPrompt?: { above: number; rates: TokenRates };
   source: 'builtin' | 'litellm';
 }
 export type PriceTable = Record<string, ModelPrice>; // key: モデルIDプレフィックス(最長一致)

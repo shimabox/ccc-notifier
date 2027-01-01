@@ -22,11 +22,12 @@
 import { promises as fs } from "node:fs";
 import type { Dirent } from "node:fs";
 import { join } from "node:path";
+import { addToModel } from "./pricing";
 import { aggregateNewTurn } from "./transcript";
 import { anyOf } from "./counted-calls";
 import type { MessageKeyFilter } from "./counted-calls";
 import { loadCursor, logError, sanitizeCursor } from "./store";
-import type { Cursor, TokenBuckets, UsageByModel } from "./types";
+import type { Cursor, UsageByModel } from "./types";
 
 const MAX_AGENT_FILES = 200;
 
@@ -49,20 +50,6 @@ export interface SubagentUsageGroup {
   messageKeys: string[];
   firstTs: string | null;
   lastTs: string | null;
-}
-
-function emptyBuckets(): TokenBuckets {
-  return { input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 };
-}
-
-function addToModel(target: UsageByModel, model: string, b: TokenBuckets): void {
-  const cur = target[model] ?? emptyBuckets();
-  cur.input += b.input;
-  cur.output += b.output;
-  cur.cacheWrite5m += b.cacheWrite5m;
-  cur.cacheWrite1h += b.cacheWrite1h;
-  cur.cacheRead += b.cacheRead;
-  target[model] = cur;
 }
 
 /** src の全モデルを target にマージ(加算)する。 */

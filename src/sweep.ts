@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { extractBucket, promptCandidate, promptFromText } from "./transcript";
 import { addCountedCalls, anyOf, callFingerprints, setCountedCalls } from "./counted-calls";
 import type { MessageKeyFilter } from "./counted-calls";
-import { computeCost, loadPriceTable } from "./pricing";
+import { addToModel, computeCost, loadPriceTable } from "./pricing";
 import { getUsdJpy } from "./fx";
 import {
   appendTurn,
@@ -164,16 +164,6 @@ function strOrNull(v: unknown): string | null {
 
 function emptyBuckets(): TokenBuckets {
   return { input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 };
-}
-
-function addToModel(target: UsageByModel, model: string, b: TokenBuckets): void {
-  const cur = target[model] ?? emptyBuckets();
-  cur.input += b.input;
-  cur.output += b.output;
-  cur.cacheWrite5m += b.cacheWrite5m;
-  cur.cacheWrite1h += b.cacheWrite1h;
-  cur.cacheRead += b.cacheRead;
-  target[model] = cur;
 }
 
 /** UsageByModel の全モデルを 1 つの TokenBuckets に合算する(track.ts の sumBuckets と同一)。 */

@@ -9,6 +9,7 @@
 
 import { readFile } from 'node:fs/promises';
 import type { MessageKeyFilter } from './counted-calls';
+import { addToModel } from './pricing';
 import type { Cursor, TokenBuckets, TurnAggregate, UsageByModel } from './types';
 
 const NEWLINE = 0x0a; // '\n'
@@ -28,20 +29,6 @@ function numOf(v: unknown): number {
 
 function strOrNull(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
-}
-
-function emptyBuckets(): TokenBuckets {
-  return { input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 };
-}
-
-function addToModel(target: UsageByModel, model: string, b: TokenBuckets): void {
-  const cur = target[model] ?? emptyBuckets();
-  cur.input += b.input;
-  cur.output += b.output;
-  cur.cacheWrite5m += b.cacheWrite5m;
-  cur.cacheWrite1h += b.cacheWrite1h;
-  cur.cacheRead += b.cacheRead;
-  target[model] = cur;
 }
 
 // Exported so src/sweep.ts can reuse the exact same token-extraction rule
